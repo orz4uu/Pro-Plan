@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>複利與勞保退休金全能模擬器 - 最終完美版</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --primary: #2563eb; --success: #10b981; --warning: #f59e0b; --danger: #ef4444;
+            --bg: #f3f4f6; --border-blue: #0ea5e9; --border-orange: #f97316;
+        }
+        body { font-family: -apple-system, sans-serif; background-color: var(--bg); margin: 0; padding: 20px; color: #374151; }
+        .container { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
+        @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+        
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); height: fit-content; }
+        .colorful-side-blue { border-left: 6px solid var(--border-blue); }
+        .colorful-side-orange { border-left: 6px solid var(--border-orange); margin-top: 20px; }
+        
+        h2 { margin-top: 0; font-size: 1.1rem; margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; color: #4b5563; }
+        input[type="number"], input[type="range"] { width: 100%; box-sizing: border-box; }
+        input[type="number"] { padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 1rem; }
+        
+        .val-display { float: right; color: var(--primary); font-weight: bold; }
+        
+        .result-header { display: flex; gap: 15px; margin-bottom: 25px; }
+        .result-box { flex: 1; background: #e0f2fe; padding: 20px; border-radius: 10px; text-align: center; border: 1px solid #bae6fd; }
+        .result-box-title { font-size: 0.75rem; color: #0369a1; font-weight: bold; }
+        .result-box-value { font-size: 1.4rem; font-weight: 800; color: var(--primary); display: block; margin-top: 5px; }
+        
+        .chart-wrapper { height: 400px; position: relative; margin-top: 20px; }
+        .report { font-size: 0.9rem; line-height: 1.7; background: #f0fdf4; padding: 18px; border-radius: 10px; border-left: 5px solid var(--success); margin-top: 25px; }
+        .highlight { color: var(--danger); font-weight: 900; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="card-column">
+        <div class="card colorful-side-blue">
+            <h2>💰 複利與投資設定</h2>
+            <div class="input-group"><label>初始本金 (元)</label><input type="number" id="initCapital" value="1000000" oninput="updateAll()"></div>
+            <div class="input-group"><label>每月定期定額 (元)</label><input type="number" id="monthlyInvest" value="20000" oninput="updateAll()"></div>
+            <div class="input-group">
+                <label>預期年化報酬率 (%) <span id="rateVal" class="val-display">7.5%</span></label>
+                <input type="range" id="returnRate" min="0" max="15" step="0.1" value="7.5" oninput="updateAll()">
+            </div>
+            <div class="input-group">
+                <label>距離退休還有幾年 <span id="invYearsVal" class="val-display">30年</span></label>
+                <input type="range" id="investYears" min="1" max="50" value="30" oninput="updateAll()">
+            </div>
+        </div>
+
+        <div class="card colorful-side-orange">
+            <h2>👤 個人勞保設定</h2>
+            <div class="input-group"><label>目前年齡</label><input type="number" id="currentAge" value="50" oninput="updateAll()"></div>
+            <div class="input-group"><label>目前已累積年資 (年)</label><input type="number" id="currentYears" value="25" oninput="updateAll()"></div>
+            <div class="input-group"><label>最高投保薪資 (45800)</label><input type="number" id="avgSalary" value="45800" oninput="updateAll()"></div>
+            
+            <div class="input-group">
+                <label>預估每月自付勞保費 (元)</label>
+                <input type="number" id="selfPay" value="1100" oninput="updateAll()">
+                <small style="color:#666">用於計算延後退休多付出的成本</small>
+            </div>
+
+            <div class="input-group">
+                <label>台灣平均餘命參考線 <span id="lifeVal" class="val-display">84歲</span></label>
+                <input type="range" id="lifeExpectancy" min="70" max="100" value="84" oninput="updateAll()">
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>📊 分析結果</h2>
+        <div class="result-header">
+            <div class="result-box"><span class="result-box-title">退休時累積資產</span><span class="result-box-value" id="totalAsset">$0</span></div>
+            <div class="result-box"><span class="result-box-title">4% 法則每月可用</span><span class="result-box-value" id="monthlyWithdraw">$0</span></div>
+        </div>
+
+        <div class="chart-wrapper"><canvas id="mainChart"></canvas></div>
+        
+        <div class="report" id="report">正在生成...</div>
+    </div>
+</div>
+
+<script>
+    let chart;
+
+    function formatCurrency(num) { return '$' + Math.round(num).toLocaleString(); }
+
+    function calculatePension(salary, startAge, currentYears, targetAge, modifier) {
+        let totalYears = currentYears + (targetAge - startAge);
+        return (totalYears * salary * 0.0155) * (1 + modifier);
+    }
+
+    function updateAll() {
+        // 抓取數值
+        const cAge = parseInt(document.getElementById('currentAge').value) || 0;
+        const curY = parseFloat(document.getElementById('currentYears').value) || 0;
+        const sal = parseFloat(document.getElementById('avgSalary').value) || 0;
+        const selfPay = parseFloat(document.getElementById('selfPay').value) || 0;
+        const lifeExp = parseInt(document.getElementById('lifeExpectancy').value);
+        
+        const init = parseFloat(document.getElementById('initCapital').value) || 0;
+        const monthly = parseFloat(document.getElementById('monthlyInvest').value) || 0;
+        const rate = (parseFloat(document.getElementById('returnRate').value) || 0) / 100 / 12;
+        const invY = parseInt(document.getElementById('investYears').value);
+
+        // 更新 UI 文字
+        document.getElementById('rateVal').innerText = document.getElementById('returnRate').value + '%';
+        document.getElementById('invYearsVal').innerText = invY + '年';
+        document.getElementById('lifeVal').innerText = lifeExp + '歲';
+
+        // 1. 資產模擬
+        let total = init;
+        for (let i = 0; i < invY * 12; i++) { total = (total + monthly) * (1 + rate); }
+        document.getElementById('totalAsset').innerText = formatCurrency(total);
+        document.getElementById('monthlyWithdraw').innerText = formatCurrency((total * 0.04) / 12);
+
+        // 2. 勞保數據計算 (加入自付額扣除邏輯)
+        const p60 = calculatePension(sal, cAge, curY, 60, -0.2);
+        const p65 = calculatePension(sal, cAge, curY, 65, 0);
+        const p70 = calculatePension(sal, cAge, curY, 70, 0.2);
+
+        // 延後領的隱形成本 (多繳的保費)
+        const cost65 = (65 - 60) * 12 * selfPay; 
+        const cost70 = (70 - 60) * 12 * selfPay;
+
+        let labels = [], d60 = [], d65 = [], d70 = [];
+        for (let a = 60; a <= 95; a++) {
+            labels.push(a + '歲');
+            // 提早領：累積領取額
+            d60.push(a >= 60 ? (a - 60) * 12 * p60 : null);
+            // 正常領：累積領取 - 多繳保費
+            d65.push(a >= 65 ? ((a - 65) * 12 * p65) - cost65 : null);
+            // 延後領：累積領取 - 多繳保費
+            d70.push(a >= 70 ? ((a - 70) * 12 * p70) - cost70 : null);
+        }
+
+        // 3. 報告
+        const be65 = Math.round((p60 * 60 + cost65) / (p65 - p60) / 12) + 65;
+        document.getElementById('report').innerHTML = `
+            <strong>💡 決策分析：</strong><br>
+            1. <b>提早 vs 正常</b>：若預期壽命超過 <span class="highlight">${be65} 歲</span>，選擇「正常領」累積總額較高。<br>
+            2. <b>壽命參考</b>：目前設定平均餘命為 <span class="highlight">${lifeExp} 歲</span>，請觀察圖表與紅線交點。
+        `;
+
+        // 4. 圖表 (加入平均餘命紅線)
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('mainChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [
+                    { label: '提早(60歲)', data: d60, borderColor: '#10b981', tension: 0.1, pointRadius: 0 },
+                    { label: '正常(65歲)', data: d65, borderColor: '#6b7280', tension: 0.1, pointRadius: 0 },
+                    { label: '延後(70歲)', data: d70, borderColor: '#f59e0b', tension: 0.1, pointRadius: 0 },
+                    { 
+                        label: '平均餘命線', 
+                        data: labels.map((_, i) => (60 + i) === lifeExp ? 15000000 : null), // 只是為了觸發垂直線
+                        borderColor: 'rgba(239, 68, 68, 0.5)',
+                        borderDash: [5, 5],
+                        pointRadius: 0
+                    }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top' },
+                    // 自定義垂直紅線
+                    beforeDraw: (chart) => {
+                        const ctx = chart.ctx;
+                        const xAxis = chart.scales.x;
+                        const yAxis = chart.scales.y;
+                        const xPos = xAxis.getPixelForValue(lifeExp + '歲');
+                        if (xPos) {
+                            ctx.save(); ctx.beginPath(); ctx.moveTo(xPos, yAxis.top); ctx.lineTo(xPos, yAxis.bottom);
+                            ctx.lineWidth = 2; ctx.strokeStyle = '#ef4444'; ctx.stroke(); ctx.restore();
+                        }
+                    }
+                },
+                scales: { y: { ticks: { callback: v => (v/10000) + '萬' } } }
+            },
+            plugins: [{
+                afterDraw: chart => {
+                    let ctx = chart.ctx;
+                    let xAxis = chart.scales.x;
+                    let yAxis = chart.scales.y;
+                    let xPos = xAxis.getPixelForValue(lifeExp + '歲');
+                    ctx.save(); ctx.fillStyle = '#ef4444'; ctx.font = 'bold 12px sans-serif';
+                    ctx.fillText('平均餘命 (' + lifeExp + '歲)', xPos + 5, yAxis.top + 20); ctx.restore();
+                }
+            }]
+        });
+    }
+    window.onload = updateAll;
+</script>
+</body>
+</html>
